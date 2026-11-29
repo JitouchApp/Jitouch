@@ -3057,7 +3057,9 @@ static CGEventRef CGEventCallback(CGEventTapProxy proxy, CGEventType type, CGEve
     } else if (type == kCGEventTapDisabledByUserInput) {
         CGEventTapEnable(eventTap, true);
     } else if (type == kCGEventTapDisabledByTimeout) {
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+        // Must run on the main queue: the retry NSTimer below needs a run loop, and the
+        // global queue's worker threads have none, so retries would never fire there.
+        dispatch_async(dispatch_get_main_queue(), ^{
             if (recreatingEventTap) return;
             recreatingEventTap = TRUE;
             NSLog(@"Received kCGEventTapDisabledByTimeout; attempting to recreate CGEventTap. Allow Jitouch in System Preferences -> Privacy -> Accessibility.");
@@ -3185,11 +3187,12 @@ int eventTapTries = 0;
     if (newEventTap == nil) {
         if (logLevel >= LOG_LEVEL_DEBUG) NSLog(@"Could not create CGEventTap (try %d)", eventTapTries);
         eventTapTries++;
-        if (eventTapTries < 360) {
-            [NSTimer scheduledTimerWithTimeInterval:1.0 target:me selector:@selector(createEventTapTimer:) userInfo:nil repeats:NO];
-        } else {
-            NSLog(@"Could not create CGEventTap after 5 minutes. Perhaps try removing Jitouch permissions and relaunching Jitouch.");
+        if (eventTapTries == 360) {
+            NSLog(@"Could not create CGEventTap after 6 minutes. Perhaps try removing Jitouch permissions and relaunching Jitouch. Retrying every 10 seconds.");
         }
+        // Keep retrying (slower after the first 6 minutes) so that granting Accessibility later works without a restart.
+        NSTimeInterval interval = eventTapTries < 360 ? 1.0 : 10.0;
+        [NSTimer scheduledTimerWithTimeInterval:interval target:me selector:@selector(createEventTapTimer:) userInfo:nil repeats:NO];
     } else {
         NSLog(@"CGEventTap created");
         eventTap = newEventTap;

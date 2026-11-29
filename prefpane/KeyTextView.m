@@ -129,9 +129,29 @@
     }
 }
 
+static CGEventFlags CGFlagsFromNSEvent(NSEvent *theEvent) {
+    // NSEventModifierFlag bits for these keys are identical to the CGEventFlags masks.
+    NSEventModifierFlags mask = NSEventModifierFlagShift | NSEventModifierFlagControl |
+                                NSEventModifierFlagOption | NSEventModifierFlagCommand;
+    return (CGEventFlags)([theEvent modifierFlags] & mask);
+}
+
 - (void)keyDown:(NSEvent *)theEvent {
-    if (eventKeyboard)
+    if (eventKeyboard) {
         CGEventTapEnable(eventKeyboard, true); //in case something goes wrong
+    } else {
+        // No keyboard event tap (host process not trusted for Accessibility): use the NSEvent directly.
+        [self handleEventKeyCode:[theEvent keyCode] flags:CGFlagsFromNSEvent(theEvent)];
+    }
+}
+
+- (BOOL)performKeyEquivalent:(NSEvent *)theEvent {
+    // Capture shortcuts such as ⌘W before the host app's menus handle them.
+    if (!eventKeyboard && [theEvent type] == NSEventTypeKeyDown && [[self window] firstResponder] == self) {
+        [self handleEventKeyCode:[theEvent keyCode] flags:CGFlagsFromNSEvent(theEvent)];
+        return YES;
+    }
+    return [super performKeyEquivalent:theEvent];
 }
 
 @end
