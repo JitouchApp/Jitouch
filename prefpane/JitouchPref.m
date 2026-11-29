@@ -191,11 +191,28 @@ static CGEventRef CGEventCallback(CGEventTapProxy proxy, CGEventType type, CGEve
     [unloadTask waitUntilExit];
 }
 
+- (BOOL)isTranslocated {
+    return [[[self bundle] bundlePath] rangeOfString:@"/AppTranslocation/"].location != NSNotFound;
+}
+
 - (void)addJitouchLaunchAgent {
+    if ([self isTranslocated]) {
+        // A quarantined pref pane is run from a random, temporary AppTranslocation path. Writing that path
+        // into the LaunchAgent breaks Jitouch later and its Accessibility permission never matches.
+        NSLog(@"Jitouch.prefPane is translocated (%@); not updating the LaunchAgent.", [[self bundle] bundlePath]);
+        NSAlert *alert = [[[NSAlert alloc] init] autorelease];
+        [alert setMessageText:@"Jitouch is running from a temporary location."];
+        [alert setInformativeText:@"macOS has quarantined Jitouch.prefPane. Quit System Settings, run\n\n"
+                                   "xattr -dr com.apple.quarantine ~/Library/PreferencePanes/Jitouch.prefPane\n\n"
+                                   "in Terminal, then open the Jitouch pane again."];
+        [alert setAlertStyle:NSAlertStyleWarning];
+        [alert runModal];
+        return;
+    }
     NSString *launchAgent = [self generateJitouchLaunchAgent];
     NSString *plistPath = [@"~/Library/LaunchAgents/com.jitouch.Jitouch.plist" stringByStandardizingPath];
     NSString *launchAgentPath = [@"~/Library/LaunchAgents" stringByStandardizingPath];
-    NSError *error;
+    NSError *error = nil;
     NSFileManager *fm = [NSFileManager defaultManager];
     // exit if the LaunchAgent plist already matches
     if ([fm fileExistsAtPath:plistPath] &&
@@ -205,11 +222,11 @@ static CGEventRef CGEventCallback(CGEventTapProxy proxy, CGEventType type, CGEve
         return;
     }
     // create the LaunchAgents directory
-    BOOL isDir;
+    BOOL isDir = NO;
     BOOL exists = [fm fileExistsAtPath:launchAgentPath isDirectory:&isDir];
     if (!exists) {
         BOOL success = [fm createDirectoryAtPath:launchAgentPath withIntermediateDirectories:NO attributes:nil error:&error];
-        if (!success || error) {
+        if (!success) {
             NSLog(@"Error creating LaunchAgents directory at %@: %@", launchAgentPath, [error localizedDescription]);
         } else {
             NSLog(@"Created the LaunchAgents directory at %@", launchAgentPath);
@@ -221,8 +238,10 @@ static CGEventRef CGEventCallback(CGEventTapProxy proxy, CGEventType type, CGEve
     [self unloadJitouchLaunchAgent];
 
     // write the LaunchAgent plist
-    [launchAgent writeToFile:plistPath atomically:YES encoding:NSUTF8StringEncoding error:&error];
-    if (error) {
+    // Check the return value, not `error`: Cocoa only sets the error on failure.
+    error = nil;
+    BOOL written = [launchAgent writeToFile:plistPath atomically:YES encoding:NSUTF8StringEncoding error:&error];
+    if (!written) {
         NSLog(@"Error creating LaunchAgent at %@: %@", plistPath, [error localizedDescription]);
     }
     else {
@@ -283,15 +302,21 @@ static CGEventRef CGEventCallback(CGEventTapProxy proxy, CGEventType type, CGEve
 }
 
 - (void)willSelect {
-    BOOL trusted = AXIsProcessTrustedWithOptions((CFDictionaryRef)@{(id)kAXTrustedCheckOptionPrompt: @(YES)});
+    // The pref pane runs inside System Settings (legacyLoader), so prompting here would ask the user
+    // to grant Accessibility to System Settings itself, not to Jitouch. Only check, never prompt.
+    // Without the keyboard tap, KeyTextView falls back to regular NSEvent key handling.
+    BOOL trusted = AXIsProcessTrustedWithOptions((CFDictionaryRef)@{(id)kAXTrustedCheckOptionPrompt: @(NO)});
 
     if (trusted && !eventKeyboard) {
         CGEventMask eventMask = CGEventMaskBit(kCGEventKeyDown) | CGEventMaskBit(kCGEventKeyUp);
         eventKeyboard = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap, 0, eventMask, CGEventCallback, NULL);
 
-        CGEventTapEnable(eventKeyboard, false);
-        CFRunLoopSourceRef runLoopSource = CFMachPortCreateRunLoopSource( kCFAllocatorDefault, eventKeyboard, 0);
-        CFRunLoopAddSource(CFRunLoopGetMain(), runLoopSource, kCFRunLoopCommonModes);
+        if (eventKeyboard) {
+            CGEventTapEnable(eventKeyboard, false);
+            CFRunLoopSourceRef runLoopSource = CFMachPortCreateRunLoopSource( kCFAllocatorDefault, eventKeyboard, 0);
+            CFRunLoopAddSource(CFRunLoopGetMain(), runLoopSource, kCFRunLoopCommonModes);
+            CFRelease(runLoopSource);
+        }
     }
 }
 

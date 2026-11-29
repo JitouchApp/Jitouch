@@ -27,6 +27,20 @@ After opening the Jitouch preference pane in System Preferences, a prompt should
 2. Open prefpane/Jitouch.xcodeproj in Xcode and build the project. This will create Jitouch.prefPane.
 3. Double-click Jitouch.prefPane to install Jitouch.
 
+### Local build without the upstream certificate (Apple Silicon / recent macOS)
+
+`scripts/build-local.sh` builds a universal (arm64 + x86_64) Jitouch with Xcode, ad-hoc signed, and
+`scripts/build-local.sh --install` replaces the installed copy in `~/Library/PreferencePanes`, resets the stale
+Accessibility entry and opens the pane. Grant Accessibility to **Jitouch** when asked; the pane itself never asks
+for permission for System Settings.
+
+With ad-hoc signing, macOS asks for the permission again after each rebuild. To keep it, create a free
+"Apple Development" certificate in Xcode > Settings > Accounts and build with
+`SIGN_IDENTITY="Apple Development" scripts/build-local.sh --install`.
+
+Old 2.7x releases are Intel-only and unsigned. On Apple Silicon they run under Rosetta and from a quarantined
+(translocated) path, so the Accessibility permission does not stick and Jitouch crashes. Replace them with a current build.
+
 ## License
 
 Copyright (c) Supasorn Suwajanakorn and Sukolsak Sakshuwong. All rights reserved.  
